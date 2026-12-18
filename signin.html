@@ -349,12 +349,34 @@ function renderDone(){
 }
 
 /* ===== ช่องเซ็นชื่อ (รองรับ iPad / Apple Pencil / นิ้ว / เมาส์) ===== */
+/* ===== ปรับขนาดลายเซ็นให้เต็มกรอบเท่ากันทุกคน =====
+   ตัดที่ว่างรอบลายเซ็นออก แล้ววาดเส้นใหม่ให้เต็มกรอบ 600×200 (กึ่งกลาง) ด้วยเส้นหนาเท่ากัน
+   ไม่ว่าจะเซ็นเล็ก/ใหญ่ หรือเซ็นชิดมุมไหน */
+const SIG_W = 600, SIG_H = 200, SIG_PAD = 12, SIG_LW = 7;
+function sigFromStrokes(strokes){
+  const all = [].concat(...strokes); if(!all.length) return '';
+  let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
+  all.forEach(p=>{ if(p.x<x0)x0=p.x; if(p.x>x1)x1=p.x; if(p.y<y0)y0=p.y; if(p.y>y1)y1=p.y; });
+  const bw = Math.max(x1-x0, 1), bh = Math.max(y1-y0, 1), iw = SIG_W-2*SIG_PAD-SIG_LW, ih = SIG_H-2*SIG_PAD-SIG_LW;
+  const s = Math.min(iw/bw, ih/bh, 8), ox = (SIG_W - bw*s)/2, oy = (SIG_H - bh*s)/2;
+  const T = p => ({x: ox + (p.x-x0)*s, y: oy + (p.y-y0)*s});
+  const o = document.createElement('canvas'); o.width = SIG_W; o.height = SIG_H;
+  const x = o.getContext('2d'); x.lineWidth = SIG_LW; x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = x.fillStyle = '#10204a';
+  strokes.forEach(st=>{
+    const q = st.map(T); if(!q.length) return;
+    if(q.length === 1){ x.beginPath(); x.arc(q[0].x, q[0].y, SIG_LW/2, 0, Math.PI*2); x.fill(); return; }
+    x.beginPath(); x.moveTo(q[0].x, q[0].y);
+    for(let i=1;i<q.length-1;i++) x.quadraticCurveTo(q[i].x, q[i].y, (q[i].x+q[i+1].x)/2, (q[i].y+q[i+1].y)/2);
+    x.lineTo(q[q.length-1].x, q[q.length-1].y); x.stroke();
+  });
+  return o.toDataURL('image/png');
+}
 function makePad(canvas, onInk){
   const ctx = canvas.getContext('2d'), r = Math.max(1, window.devicePixelRatio||1);
   const w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = Math.round(w*r); canvas.height = Math.round(h*r); ctx.scale(r,r);
   ctx.lineWidth = 2.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = ctx.fillStyle = '#10204a';
-  let active = null, activeType = '', pts = [], dirty = false;
+  let active = null, activeType = '', pts = [], dirty = false, strokes = [];
   const pos = e => { const b = canvas.getBoundingClientRect(); return {x:(e.clientX-b.left)*(w/(b.width||w)), y:(e.clientY-b.top)*(h/(b.height||h))}; };
   const mid = (a,b) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
   function add(p){
@@ -373,10 +395,10 @@ function makePad(canvas, onInk){
   }
   canvas.addEventListener('pointerdown', e=>{
     e.preventDefault();
-    if(active !== null){ if(e.pointerType==='pen' && activeType!=='pen'){ pts = []; } else return; }
+    if(active !== null){ if(e.pointerType==='pen' && activeType!=='pen'){ if(strokes[strokes.length-1]===pts) strokes.pop(); pts = []; } else return; }
     active = e.pointerId; activeType = e.pointerType;
     try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
-    const p = pos(e); pts = [p];
+    const p = pos(e); pts = [p]; strokes.push(pts);
     ctx.beginPath(); ctx.arc(p.x, p.y, ctx.lineWidth/2, 0, Math.PI*2); ctx.fill();
     if(!dirty){ dirty = true; onInk && onInk(); }
   });
@@ -392,9 +414,10 @@ function makePad(canvas, onInk){
   ['touchstart','touchmove','touchend','gesturestart'].forEach(t=>canvas.addEventListener(t, ev=>ev.preventDefault(), {passive:false}));
   canvas.addEventListener('contextmenu', ev=>ev.preventDefault());
   return {
-    clear(){ ctx.clearRect(0,0,w,h); dirty = false; pts = []; },
+    clear(){ ctx.clearRect(0,0,w,h); dirty = false; pts = []; strokes = []; },
     empty:()=>!dirty,
-    data(){
+    data(){ // ตัดขอบว่าง + ขยายให้เต็มกรอบ 600×200 (ถ้าไม่มีข้อมูลเส้น ใช้ภาพจากจอแบบเดิม)
+      const f = sigFromStrokes(strokes); if(f) return f;
       const tw = Math.min(600, w), th = Math.round(h*tw/w);
       const o = document.createElement('canvas'); o.width = tw; o.height = th;
       const x = o.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
